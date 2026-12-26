@@ -3,12 +3,16 @@
   "name": "io.github.p1neapplechoco/marimo-molab-mcp",
   "title": "Molab Notebooks",
   "description": "Transfer files, run Python and training jobs, and manage GPUs in marimo notebooks on Molab.",
-  "version": "0.2.0",
+  "repository": {
+    "url": "https://github.com/p1neapplechoco/marimo-molab-mcp",
+    "source": "github"
+  },
+  "version": "0.2.1",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "marimo-molab-mcp",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "runtimeHint": "uvx",
       "transport": { "type": "stdio" },
       "packageArguments": [

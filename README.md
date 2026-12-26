@@ -20,7 +20,7 @@ Install [uv](https://docs.astral.sh/uv/) on the machine where your agent runs. C
 In **owner mode**, install Chromium once. The server opens a separate window for sign-in, compute settings, and [marimo Pair](https://docs.marimo.io/guides/generate_with_ai/marimo_pair/). After pairing, files go directly through the runtime API.
 
 ```bash
-uvx --from 'marimo-molab-mcp==0.2.0' playwright install chromium
+uvx --from 'marimo-molab-mcp==0.2.1' playwright install chromium
 ```
 
 ### Choose a launch command
@@ -29,10 +29,10 @@ Your client runs one of these commands for you. Replace `/path/to/project` with 
 
 ```bash
 # Manage your Molab account
-uvx marimo-molab-mcp@0.2.0 owner --workspace /path/to/project
+uvx marimo-molab-mcp@0.2.1 owner --workspace /path/to/project
 
 # Connect to one paired notebook
-uvx marimo-molab-mcp@0.2.0 agent --connection /path/to/connection.json --workspace /path/to/project
+uvx marimo-molab-mcp@0.2.1 agent --connection /path/to/connection.json --workspace /path/to/project
 ```
 
 If your client asks for separate fields, set the command to `uvx` and pass the rest as arguments. Keep each path in a single argument, even if it contains spaces. Clients that only accept a remote HTTP URL can't run this server directly.
@@ -53,14 +53,14 @@ Already configured? [Check the connection](#check-the-connection) or [run a trai
 Run the registration command in the project where you want to use Molab. [Claude Code](https://code.claude.com/docs/en/mcp) keeps this configuration local to you and the current project by default.
 
 ```bash
-claude mcp add --transport stdio molab -- uvx marimo-molab-mcp@0.2.0 owner --workspace /path/to/project
+claude mcp add --transport stdio molab -- uvx marimo-molab-mcp@0.2.1 owner --workspace /path/to/project
 claude mcp get molab
 ```
 
 If you have a Pair file, use this command instead.
 
 ```bash
-claude mcp add --transport stdio molab-notebook -- uvx marimo-molab-mcp@0.2.0 agent \
+claude mcp add --transport stdio molab-notebook -- uvx marimo-molab-mcp@0.2.1 agent \
   --connection /path/to/connection.json --workspace /path/to/project
 claude mcp get molab-notebook
 ```
@@ -73,10 +73,10 @@ Pick the line for your client. For agent mode, replace everything after `--` wit
 
 ```bash
 # GitHub Copilot CLI
-copilot mcp add --timeout 1800000 molab -- uvx marimo-molab-mcp@0.2.0 owner --workspace /path/to/project
+copilot mcp add --timeout 1800000 molab -- uvx marimo-molab-mcp@0.2.1 owner --workspace /path/to/project
 
 # Codex
-codex mcp add molab -- uvx marimo-molab-mcp@0.2.0 owner --workspace /path/to/project
+codex mcp add molab -- uvx marimo-molab-mcp@0.2.1 owner --workspace /path/to/project
 ```
 
 In an open [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) session, use `/mcp reload` and then `/mcp get molab`. The timeout above allows 30 minutes per call for large transfers.
@@ -90,7 +90,7 @@ For clients that read `mcpServers`, add the `molab` entry to your existing confi
   "mcpServers": {
     "molab": {
       "command": "uvx",
-      "args": ["marimo-molab-mcp@0.2.0", "owner", "--workspace", "/path/to/project"]
+      "args": ["marimo-molab-mcp@0.2.1", "owner", "--workspace", "/path/to/project"]
     }
   }
 }
@@ -110,7 +110,7 @@ If you're editing VS Code's `.vscode/mcp.json` instead, use `servers` as the top
 For **agent mode**, use this `args` array in any of the configurations above.
 
 ```json
-["marimo-molab-mcp@0.2.0", "agent", "--connection", "/path/to/connection.json", "--workspace", "/path/to/project"]
+["marimo-molab-mcp@0.2.1", "agent", "--connection", "/path/to/connection.json", "--workspace", "/path/to/project"]
 ```
 
 ### OpenCode
@@ -122,7 +122,7 @@ For **agent mode**, use this `args` array in any of the configurations above.
   "mcp": {
     "molab": {
       "type": "local",
-      "command": ["uvx", "marimo-molab-mcp@0.2.0", "owner", "--workspace", "/path/to/project"]
+      "command": ["uvx", "marimo-molab-mcp@0.2.1", "owner", "--workspace", "/path/to/project"]
     }
   }
 }
@@ -130,7 +130,7 @@ For **agent mode**, use this `args` array in any of the configurations above.
 
 ## Check the connection
 
-Restart your client or reload its MCP servers. Check that `upload_file` and `execute_code` appear in the tool list. If a desktop app can't find `uvx`, use its absolute path. When upgrading, keep your existing `--workspace`, `--state-dir`, and `--connection` paths. You can check the installed version with `uvx marimo-molab-mcp@0.2.0 --version` or the client's `serverInfo.version`.
+Restart your client or reload its MCP servers. Check that `upload_file` and `execute_code` appear in the tool list. If a desktop app can't find `uvx`, use its absolute path. When upgrading, keep your existing `--workspace`, `--state-dir`, and `--connection` paths. You can check the installed version with `uvx marimo-molab-mcp@0.2.1 --version` or the client's `serverInfo.version`.
 
 In **owner mode**, ask your agent to open Molab. It calls `molab_open` and gets a `tab_id`. Sign in directly in the Chromium window. Keep the editor open while you work.
 
@@ -264,7 +264,7 @@ In owner mode, `molab_init_notebook` with pairing enabled or `molab_pair_agent` 
 If you already have the editor open in your own browser, choose **Actions → Pair an agent → Other Agents → Copy prompt**. Run the command below, paste the prompt into the terminal, then press Ctrl-D on Linux or macOS.
 
 ```bash
-uvx marimo-molab-mcp@0.2.0 import-pair
+uvx marimo-molab-mcp@0.2.1 import-pair
 ```
 
 The command parses the prompt and prints the path to the private connection file. If the editor shows **Copy command** and **Copy token** separately, run `import-pair --ask-token`. Paste the command, press Ctrl-D, then enter the token at the hidden prompt.
@@ -331,12 +331,12 @@ If you open this repository as a trusted project in Codex, [.codex/config.toml](
 For a downloaded wheel, run the first two lines in the directory containing the wheel. Give your client the last line as its launch command, substituting the absolute path to the wheel for `"$wheel"`.
 
 ```bash
-wheel="$PWD/marimo_molab_mcp-0.2.0-py3-none-any.whl"
+wheel="$PWD/marimo_molab_mcp-0.2.1-py3-none-any.whl"
 uvx --from "$wheel" playwright install chromium
 uvx --from "$wheel" marimo-mcp owner --workspace /path/to/project
 ```
 
-In a JSON client configuration, replace `"marimo-molab-mcp@0.2.0"` with `"--from", "/path/to/marimo_molab_mcp-0.2.0-py3-none-any.whl", "marimo-mcp"`.
+In a JSON client configuration, replace `"marimo-molab-mcp@0.2.1"` with `"--from", "/path/to/marimo_molab_mcp-0.2.1-py3-none-any.whl", "marimo-mcp"`.
 
 ### Tests
 

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "marimo-molab-mcp"
-version = "0.2.0"
+version = "0.2.1"
 description = "Transfer files, run Python and training jobs, and manage GPUs in marimo notebooks on Molab"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,6 +15,10 @@ dependencies = [
     "pydantic>=2.10,<3",
     "websockets>=15,<18",
 ]
+
+[project.urls]
+Repository = "https://github.com/p1neapplechoco/marimo-molab-mcp"
+Releases = "https://github.com/p1neapplechoco/marimo-molab-mcp/releases"
 
 [project.scripts]
 marimo-mcp = "marimo_mcp.cli:main"
