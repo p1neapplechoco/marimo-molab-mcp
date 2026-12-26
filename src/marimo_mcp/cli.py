@@ -2,6 +2,7 @@
 
 import argparse
 import getpass
+import os
 import sys
 from pathlib import Path
 
@@ -18,6 +19,11 @@ def main() -> None:
         "--version", action="version", version=f"%(prog)s {__version__}"
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    signin = commands.add_parser(
+        "login", help="Sign in manually in a dedicated Chrome or Chromium window"
+    )
+    signin.add_argument("--state-dir", type=Path, default=default_state_dir())
+    signin.add_argument("--executable", help="Path to the installed browser")
     owner = commands.add_parser(
         "owner", help="Operate the signed-in Molab browser and notebooks"
     )
@@ -65,6 +71,11 @@ def main() -> None:
     )
     args = parser.parse_args()
     try:
+        if args.command == "login":
+            from .login import login
+
+            login(args.state_dir, args.executable)
+            return
         if args.command == "import-pair":
             from .lifecycle import parse_pair_prompt
 
@@ -88,6 +99,7 @@ def main() -> None:
                 state_dir=args.state_dir,
                 workspace=args.workspace,
                 headless=args.headless,
+                shared_browser=os.name == "posix",
             )
         else:
             server = build_server(

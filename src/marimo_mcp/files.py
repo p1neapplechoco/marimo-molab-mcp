@@ -152,7 +152,7 @@ def check_public_path(connections: Connections, target: Path) -> None:
     """Keep data transfers and artifacts separate from owner and agent credentials."""
     if any(
         target.is_relative_to((connections.state_dir / directory).resolve())
-        for directory in ("browser", "connections", "bindings")
+        for directory in ("browser", "connections", "bindings", "ipc")
     ) or (connections.agent_file and target == connections.agent_file.resolve()):
         raise ValueError("Use a workspace path outside the private MCP state.")
 

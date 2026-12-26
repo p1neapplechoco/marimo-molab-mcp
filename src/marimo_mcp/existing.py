@@ -126,10 +126,12 @@ async def _relaunch_control(page: Page) -> Locator | None:
     return None
 
 
-async def _selected_page(original: Page, expected_id: str) -> Page | None:
+async def _selected_page(
+    browser: Browser, original: Page, expected_id: str
+) -> Page | None:
     attempt = _PENDING.get(original)
     if attempt and attempt.notebook == expected_id:
-        for candidate in original.context.pages:
+        for candidate in browser.pages(original.context):
             if (
                 candidate not in attempt.previous_pages
                 and await candidate.opener() == original
@@ -150,7 +152,7 @@ async def start_existing(browser: Browser, page: Page, expected_id: str) -> Page
     deadline = monotonic() + _TIMEOUT
     while monotonic() < deadline:
         try:
-            current = await _selected_page(page, expected_id)
+            current = await _selected_page(browser, page, expected_id)
             if current is None:
                 await asyncio.sleep(0.2)
                 continue
@@ -224,7 +226,7 @@ async def start_existing(browser: Browser, page: Page, expected_id: str) -> Page
                     _check_identity(current.url, expected_id)
                     _PENDING[page] = _Attempt(
                         expected_id,
-                        WeakSet(page.context.pages),
+                        WeakSet(browser.pages(page.context)),
                         await menu.element_handle() if menu is not None else None,
                     )
                     await control.click(

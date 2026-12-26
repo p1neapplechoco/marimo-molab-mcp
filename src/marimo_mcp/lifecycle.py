@@ -86,7 +86,9 @@ async def create_notebook(browser: Browser, page: Page) -> Page:
             await create.wait_for(timeout=_TIMEOUT)
             await _check_login(page)
             # A navigation timeout can occur after the click has reached Molab.
-            _PENDING_CREATIONS[page] = {id(existing) for existing in page.context.pages}
+            _PENDING_CREATIONS[page] = {
+                id(existing) for existing in browser.pages(page.context)
+            }
             await create.click(timeout=_TIMEOUT)
         except PlaywrightError:
             if page not in _PENDING_CREATIONS:
@@ -98,7 +100,7 @@ async def create_notebook(browser: Browser, page: Page) -> Page:
     while monotonic() < deadline:
         if is_notebook_page(page):
             return page
-        for popup in page.context.pages:
+        for popup in browser.pages(page.context):
             if (
                 id(popup) not in _PENDING_CREATIONS[page]
                 and is_notebook_page(popup)

@@ -20,18 +20,24 @@ def build_server(
     state_dir: Path,
     agent_file: Path | None = None,
     headless: bool = False,
+    shared_browser: bool = False,
     workspace: Path | None = None,
 ) -> FastMCP:
     state_dir = state_dir.expanduser().absolute()
     workspace = (workspace or Path.cwd()).expanduser().resolve()
     connections = Connections(state_dir, agent_file)
     browser = None
+    proxy = None
     if agent_file is None:
         from .browser import Browser
 
         browser = Browser(
             profile_dir=state_dir / "browser", headless=headless, workspace=workspace
         )
+        if shared_browser:
+            from .broker import BrowserClient
+
+            proxy = BrowserClient(state_dir, workspace, browser.headless)
     else:
         connections.client(None)  # Validate private credentials at startup.
 
@@ -43,7 +49,9 @@ def build_server(
             try:
                 await connections.close()
             finally:
-                if browser is not None:
+                if proxy is not None:
+                    await proxy.close()
+                elif browser is not None:
                     await browser.close()
 
     server = FastMCP(
@@ -54,6 +62,9 @@ def build_server(
             "After a client restart use reconnect_kernel before continuing. "
         )
         + (
+            "For a running notebook, use list_connections then reconnect_kernel with the "
+            "matching connection_id. These calls require no browser. Never use a different "
+            "experiment's kernel. Browser tabs belong to this client. "
             "Use molab_list_notebooks to find saved notebooks. Use molab_init_notebook "
             "to create and pair a GPU notebook, or pass notebook "
             "(a Molab URL or nb_ ID) to start an existing one. Use molab_terminate_notebook "
@@ -72,7 +83,12 @@ def build_server(
     if browser is not None:
         from .owner import register_owner
 
-        register_owner(server, browser, connections, state_dir)
+        register_owner(server, browser, connections, state_dir, proxy)
+
+        @server.tool()
+        async def list_connections() -> dict[str, Any]:
+            """List local Pair grants without Chromium. Verify liveness using reconnect_kernel."""
+            return connections.list_saved()
 
     register_files(server, connections, workspace)
     register_jobs(server, connections)

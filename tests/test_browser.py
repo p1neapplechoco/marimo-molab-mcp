@@ -1,12 +1,15 @@
+import asyncio
 import json
 import shutil
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
-from playwright.async_api import async_playwright
+from playwright.async_api import Error, async_playwright
 from pydantic import ValidationError
 
+from marimo_mcp import existing, lifecycle
 from marimo_mcp.browser import Browser, UIAction, UITarget
 
 HOME = "https://molab.marimo.io/notebooks"
@@ -160,11 +163,122 @@ async def test_import_export_never_overwrites(browser):
         "profile/Cookies",
         "connections/credential.json",
         "bindings/kernel.json",
+        "ipc/browser.sock",
     ):
         with pytest.raises(ValueError):
             await browser.action(
                 tid, UIAction(kind="upload", target={"css": "#import"}, path=name)
             )
+
+
+async def test_sessions_launch_only_one_context(tmp_path, monkeypatch):
+    root = Browser(tmp_path / "profile", headless=True)
+    a, b = root.session(tmp_path / "a"), root.session(tmp_path / "b")
+    context = object()
+
+    async def delayed_launch():
+        await asyncio.sleep(0)
+        return context
+
+    launch = AsyncMock(side_effect=delayed_launch)
+    monkeypatch.setattr(root, "_launch", launch)
+    assert await asyncio.gather(a._start(), b._start()) == [context, context]
+    launch.assert_awaited_once()
+
+
+async def test_locked_profile_points_to_pair_and_keeps_diagnostics_private(tmp_path):
+    root = Browser(tmp_path / "profile", headless=True)
+    driver = AsyncMock()
+    driver.chromium.launch_persistent_context.side_effect = Error(
+        "Failed to create ProcessSingleton for private-info/SingletonLock"
+    )
+    root._driver = driver
+    with pytest.raises(RuntimeError, match="list_connections.*reconnect_kernel") as exc:
+        await root.session(tmp_path).tabs()
+    assert "private-info" not in str(exc.value)
+    driver.stop.assert_awaited_once()
+
+
+async def test_sessions_share_login_but_keep_tabs_and_workspaces_private(browser):
+    a = browser.session(browser.workspace / "a")
+    b = browser.session(browser.workspace / "b")
+    a_id, b_id = await asyncio.gather(a.new_tab(), b.new_tab())
+    first, second = await a.page(a_id), await b.page(b_id)
+    assert first != second
+    assert first.context is second.context
+    await first.evaluate("localStorage.setItem('test-user', 'signed-in')")
+    assert await second.evaluate("localStorage.getItem('test-user')") == "signed-in"
+    assert a._path("one") == browser.workspace / "a/one"
+    assert b._path("one") == browser.workspace / "b/one"
+    assert [t["tab_id"] for t in await a.tabs()] == [a_id]
+    assert [t["tab_id"] for t in await b.tabs()] == [b_id]
+    with pytest.raises(ValueError):
+        await b.page(a_id)
+    with pytest.raises(ValueError):
+        b.tab_id(first)
+    with pytest.raises(ValueError):
+        await a.close_tab(b_id)
+    await a.close()
+    assert first.is_closed()
+    assert not second.is_closed()
+    assert await b.snapshot(b_id)
+    await b.close()
+
+
+async def test_session_does_not_adopt_another_sessions_blank_tab_or_popup(browser):
+    a = browser.session(browser.workspace)
+    b = browser.session(browser.workspace)
+    first = await a.page(await a.new_tab())
+    async with first.expect_popup() as pending:
+        await first.evaluate("() => { window.open('about:blank') }")
+    blank = await pending.value
+    second = await b.page(await b.new_tab())
+    assert blank != second and blank.url == "about:blank"
+    await blank.goto(HOME + "/nb_other")
+    assert len(await a.tabs()) == 2
+    assert len(await b.tabs()) == 1
+    assert await browser.tabs() == []
+    with pytest.raises(ValueError):
+        b.tab_id(blank)
+    await b.close()
+    assert not blank.is_closed()
+    await a.close()
+    assert blank.is_closed()
+
+
+async def test_sessions_follow_only_their_own_editor_popups(browser, monkeypatch):
+    monkeypatch.setattr(existing, "_TIMEOUT", 4)
+    monkeypatch.setattr(lifecycle, "_TIMEOUT", 4000)
+    a = browser.session(browser.workspace)
+    b = browser.session(browser.workspace)
+    dashboard = await a.page(await a.new_tab())
+    editor = await b.page(await b.new_tab(HOME + "/nb_B"))
+    await dashboard.set_content(
+        f"""<button onclick="window.open('{HOME}/nb_A')">Create a notebook</button>"""
+    )
+    await editor.set_content(
+        "<button>Configure compute</button>"
+        f"""<button onclick="window.open('{HOME}/nb_B/edit')">Open editor</button>"""
+    )
+    await editor.context.route(
+        "**/nb_B/edit",
+        lambda r: r.fulfill(
+            content_type="text/html",
+            body="<button>Configure compute</button>"
+            '<button data-testid="notebook-menu-dropdown">Actions</button>',
+        ),
+    )
+    created, resumed = await asyncio.gather(
+        lifecycle.create_notebook(a, dashboard),
+        existing.start_existing(b, editor, "nb_B"),
+    )
+    assert created.url == HOME + "/nb_A"
+    assert resumed.url == HOME + "/nb_B/edit"
+    assert {t["url"] for t in await a.tabs()} == {dashboard.url, created.url}
+    assert {t["url"] for t in await b.tabs()} == {editor.url, resumed.url}
+    await a.close()
+    assert not resumed.is_closed()
+    await b.close()
 
 
 @pytest.mark.skipif(

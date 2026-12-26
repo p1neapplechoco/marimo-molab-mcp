@@ -2,10 +2,11 @@
 
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
 from mcp.server.fastmcp import FastMCP, Image
+from mcp.server.fastmcp.tools import ToolManager
 from playwright.async_api import Page
 
 from . import catalog, discovery, existing, lifecycle, stars, terminate
@@ -14,10 +15,22 @@ from .browser import HOME_URL, Browser, UIAction, display_url
 from .connections import Connections, save_connection
 from .gpu import gpu_status
 
+if TYPE_CHECKING:
+    from .broker import BrowserClient
+
 
 def register_owner(
-    server: FastMCP, browser: Browser, connections: Connections, state_dir: Path
+    server: FastMCP | ToolManager,
+    browser: Browser,
+    connections: Connections,
+    state_dir: Path,
+    proxy: "BrowserClient | None" = None,
 ):
+    def ui_tool(fn):
+        registered = proxy.forward(fn) if proxy else fn
+        server.add_tool(registered)
+        return registered
+
     def check_target(page, target: str | None) -> None:
         if target and existing.notebook_id(page.url) != target:
             raise lifecycle.LifecycleError(
@@ -93,22 +106,17 @@ def register_owner(
                 page = await browser.page(await browser.new_tab(canonical))
         return page, target_id
 
-    @server.tool()
+    @ui_tool
     async def molab_open(url: str | None = None) -> dict[str, Any]:
         """Open the Molab dashboard or a notebook URL. Complete sign-in in the browser window."""
         async with browser.lock:
             return {"tab_id": await browser.new_tab(url)}
 
-    @server.tool()
+    @ui_tool
     async def molab_tabs() -> list[dict[str, Any]]:
-        """List tabs, including editor popups, in the dedicated Molab browser."""
+        """List this client's Molab tabs and editor popups. Other clients have separate tabs."""
         async with browser.lock:
             return await browser.tabs()
-
-    @server.tool()
-    async def list_connections() -> dict[str, Any]:
-        """List local Pair grants by connection ID. Verify liveness using reconnect_kernel."""
-        return connections.list_saved()
 
     async def on_tab(
         tab_id: str | None, operation: Callable[[Page], Awaitable[dict]]
@@ -128,7 +136,7 @@ def register_owner(
                     "next_tool": "molab_snapshot",
                 }
 
-    @server.tool()
+    @ui_tool
     async def molab_list_notebooks(
         tab_id: str | None = None, query: str | None = None
     ) -> dict[str, Any]:
@@ -141,7 +149,7 @@ def register_owner(
             tab_id, lambda page: catalog.list_notebooks(browser, page, query=query)
         )
 
-    @server.tool()
+    @ui_tool
     async def molab_browse_notebooks(
         section: discovery.Section = "discover",
         query: str | None = None,
@@ -162,7 +170,7 @@ def register_owner(
             ),
         )
 
-    @server.tool()
+    @ui_tool
     async def molab_star_notebook(
         tab_id: str, notebook: str, starred: bool
     ) -> dict[str, Any]:
@@ -174,7 +182,7 @@ def register_owner(
             tab_id, lambda page: stars.set_star(page, notebook, starred)
         )
 
-    @server.tool()
+    @ui_tool
     async def molab_notebook_visibility(
         notebook: str,
         visibility: Literal["public", "unlisted"] | None = None,
@@ -192,39 +200,39 @@ def register_owner(
             ),
         )
 
-    @server.tool()
+    @ui_tool
     async def molab_snapshot(tab_id: str) -> dict[str, Any]:
         """Read visible controls and frames. Refresh after navigation or changes to a menu."""
         async with browser.lock:
             return await browser.snapshot(tab_id)
 
-    @server.tool()
+    @ui_tool
     async def molab_action(tab_id: str, action: UIAction) -> dict[str, Any]:
         """Interact with a visible Molab control, editor, file dialog or canvas using its frame and target."""
         async with browser.lock:
             return await browser.action(tab_id, action)
 
-    @server.tool()
+    @ui_tool
     async def molab_screenshot(tab_id: str) -> Image:
         """Capture the notebook UI for visual controls and coordinate-based actions."""
         async with browser.lock:
             return Image(data=await browser.screenshot(tab_id), format="png")
 
-    @server.tool()
+    @ui_tool
     async def molab_close_tab(tab_id: str) -> dict[str, Any]:
         """Close the selected browser tab. This may disconnect its live editor session."""
         async with browser.lock:
             await browser.close_tab(tab_id)
             return {"closed": tab_id}
 
-    @server.tool()
+    @ui_tool
     async def molab_attach_gpu(tab_id: str) -> dict[str, Any]:
         """Select GPU compute and apply the Molab restart. Inspect notebook_gpu_status after pairing."""
         async with browser.lock:
             result = await lifecycle.ensure_gpu(browser, await browser.page(tab_id))
             return {"tab_id": tab_id, **result}
 
-    @server.tool()
+    @ui_tool
     async def configure_compute(
         tab_id: str,
         gpu: bool | None = None,
@@ -241,13 +249,13 @@ def register_owner(
             lambda page: lifecycle.configure_compute(browser, page, gpu, cpu, ram_gb),
         )
 
-    @server.tool()
+    @ui_tool
     async def molab_pair_agent(tab_id: str) -> dict[str, Any]:
         """Obtain the editor's Pair credential. Returns a private connection file and its local ID."""
         async with browser.lock:
             return {"tab_id": tab_id, **await pair_page(await browser.page(tab_id))}
 
-    @server.tool()
+    @ui_tool
     async def molab_terminate_notebook(
         tab_id: str | None = None,
         notebook: str | None = None,
@@ -278,7 +286,7 @@ def register_owner(
                     "next_tool": "molab_snapshot",
                 }
 
-    @server.tool()
+    @ui_tool
     async def molab_init_notebook(
         tab_id: str | None = None,
         gpu: bool = True,
@@ -354,7 +362,7 @@ def register_owner(
             return {**result, "status": "gpu_" + result["compute"]["gpu"]}
         return {**result, "status": "completed"}
 
-    @server.tool()
+    @ui_tool
     async def create_notebook(
         title: str | None = None,
         gpu: bool = True,

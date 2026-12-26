@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -20,6 +21,8 @@ from playwright.async_api import (
     async_playwright,
 )
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .login import owner_launch_options
 
 HOME_URL = "https://molab.marimo.io/notebooks"
 SNAPSHOT_SIZE = 16000
@@ -202,6 +205,18 @@ def _snapshot_slice(tree: str, offset: int = 0) -> dict:
     return {"tree": tree[offset:end], "next_offset": end if end < len(tree) else None}
 
 
+def ensure_private_profile(profile_dir: Path) -> None:
+    """Accept only a dedicated profile directory private to this OS user."""
+    profile_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    info = profile_dir.lstat()
+    if profile_dir.is_symlink() or (
+        os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077)
+    ):
+        raise ValueError(
+            "Use a dedicated, owner-only browser profile directory (chmod 700)."
+        )
+
+
 class Browser:
     def __init__(
         self,
@@ -222,9 +237,25 @@ class Browser:
             and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
         )
         self.lock = asyncio.Lock()
+        self._start_lock = asyncio.Lock()
+        self._host: Browser | None = None
+        self._standalone = True
         self._driver: Playwright | None = None
         self._context: BrowserContext | None = None
         self._pages: dict[str, Page] = {}
+
+    def session(self, workspace: Path) -> "Browser":
+        """Share one signed-in browser with a client that owns its own tabs."""
+        client = Browser(self.profile_dir, self.headless, workspace)
+        client._host = self._host or self
+        client._standalone = self._standalone = False
+        return client
+
+    def pages(self, context: BrowserContext) -> list[Page]:
+        """Only a standalone browser may discover arbitrary manually opened tabs."""
+        if self._standalone:
+            return context.pages
+        return list(self._pages.values())
 
     @staticmethod
     def is_trusted(url: str) -> bool:
@@ -256,54 +287,67 @@ class Browser:
         return frames
 
     async def _start(self) -> BrowserContext:
-        if self._context is not None:
+        if self._host is not None:
+            return await self._host._start()
+        async with self._start_lock:
+            if self._context is None:
+                self._context = await self._launch()
             return self._context
-        self.profile_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if self.profile_dir.is_symlink() or (
-            os.name == "posix"
-            and (
-                self.profile_dir.stat().st_uid != os.getuid()
-                or self.profile_dir.stat().st_mode & 0o077
-            )
-        ):
-            raise ValueError(
-                "Use a dedicated, owner-only browser profile directory (chmod 700)."
-            )
+
+    async def _launch(self) -> BrowserContext:
+        ensure_private_profile(self.profile_dir)
+        options = owner_launch_options(self.profile_dir)
         if self._driver is None:
             self._driver = await async_playwright().start()
         try:
-            self._context = await self._driver.chromium.launch_persistent_context(
+            context = await self._driver.chromium.launch_persistent_context(
                 self.profile_dir,
                 headless=self.headless,
-                channel=os.getenv("MARIMO_MCP_BROWSER_CHANNEL") or None,
                 accept_downloads=True,
+                **options,
             )
-        except Error:
+        except Error as exc:
             await self.close()
+            if re.search(
+                r"ProcessSingleton|SingletonLock|user data directory is already in use|profile appears to be in use",
+                str(exc),
+                re.IGNORECASE,
+            ):
+                raise RuntimeError(
+                    "Another browser or older MCP owner is using this Molab profile. "
+                    "Use list_connections and reconnect_kernel for an already paired notebook. "
+                    "For dashboard access, wait until the other owner can safely exit and "
+                    "restart both clients with the same updated MCP version."
+                ) from None
             raise RuntimeError(
                 "Cannot start Chromium. Install it with 'playwright install chromium', or set "
                 "MARIMO_MCP_BROWSER_CHANNEL=chrome for installed Chrome. For visible login, "
-                "use a desktop session and close other processes using this dedicated profile."
+                "use a desktop session. For a paired notebook, use list_connections and "
+                "reconnect_kernel without opening a browser."
             ) from None
-        self._context.set_default_timeout(6000)
+        context.set_default_timeout(6000)
 
         def release_context(closed: BrowserContext):
             if self._context == closed:
                 self._context = None
 
-        self._context.on("close", release_context)
-        self._context.on("page", self.tab_id)
-        for page in self._context.pages:
-            self.tab_id(page)
-        return self._context
+        context.on("close", release_context)
+        return context
 
     def tab_id(self, page: Page) -> str:
         for tab_id, registered in self._pages.items():
             if registered == page:
                 return tab_id
+        if not self._standalone:
+            raise ValueError("Unknown or closed tab in this browser session.")
+        return self._register(page)
+
+    def _register(self, page: Page) -> str:
+        # A context-wide 'page' listener would also claim other clients' tabs.
         tab_id = uuid4().hex
         self._pages[tab_id] = page
         page.on("close", lambda _: self._pages.pop(tab_id, None))
+        page.on("popup", self._register)
         return tab_id
 
     async def new_tab(self, url: str | None = None) -> str:
@@ -311,10 +355,14 @@ class Browser:
         if not self.is_trusted(url):
             raise ValueError("Open an HTTPS Molab notebook or workspace URL.")
         context = await self._start()
-        page = next((p for p in context.pages if p.url == "about:blank"), None)
+        page = None
+        if self._standalone:
+            page = next((p for p in context.pages if p.url == "about:blank"), None)
         if page is None:
             page = await context.new_page()
-        tab_id = self.tab_id(page)
+            tab_id = self._register(page)
+        else:
+            tab_id = self.tab_id(page)
         try:
             await page.goto(url, wait_until="domcontentloaded", timeout=30000)
         except Error:
@@ -343,7 +391,7 @@ class Browser:
                 "url": display_url(page.url) if self.is_trusted(page.url) else None,
                 "state": "ready" if self.is_trusted(page.url) else "manual",
             }
-            for page in context.pages
+            for page in self.pages(context)
             if page.url != "about:blank"
         ]
 
@@ -381,6 +429,7 @@ class Browser:
             self.profile_dir,
             self.profile_dir.parent / "connections",
             self.profile_dir.parent / "bindings",
+            self.profile_dir.parent / "ipc",
         )
         if not resolved.is_relative_to(self.workspace) or any(
             resolved.is_relative_to(p.resolve()) for p in private_dirs
@@ -579,6 +628,13 @@ class Browser:
         await page.close()
 
     async def close(self):
+        if self._host is not None:
+            async with self.lock:
+                while self._pages:
+                    _, page = self._pages.popitem()
+                    with suppress(Error):
+                        await page.close()
+            return
         try:
             if self._context is not None:
                 await self._context.close()
