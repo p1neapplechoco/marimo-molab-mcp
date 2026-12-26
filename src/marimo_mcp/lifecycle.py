@@ -519,25 +519,35 @@ async def issue_pair_token(browser: Browser, page: Page) -> dict[str, str]:
         other = dialog.get_by_role(
             "tab", name=re.compile(r"^(?:Other|Any) agents?$", re.IGNORECASE)
         )
-        if await other.is_visible():
+        if await other.is_visible() and await other.is_enabled():
             await other.click()
-            copy = dialog.get_by_role("button", name="Copy prompt", exact=True)
-            if await copy.count():
-                await expect(copy).to_be_enabled(timeout=_TIMEOUT)
-                prompt = await browser.copy_from(page, copy)
-                try:
-                    credentials = parse_pair_prompt(prompt)
-                except LifecycleError as exc:
-                    if exc.code != "missing_pair_token":
-                        raise
-                else:
-                    await _close_pair(dialog)
-                    return credentials
-        # Terminal tab has a public URL/selector command and a separately masked token.
-        codex = dialog.get_by_role("tab", name="Codex", exact=True)
-        if await codex.is_visible():
-            await codex.click()
+        # Some editors show a single prompt with no tab strip.
+        prompt_button = dialog.get_by_role("button", name="Copy prompt", exact=True)
+        if await prompt_button.count():
+            await expect(prompt_button).to_be_enabled(timeout=_TIMEOUT)
+            prompt = await browser.copy_from(page, prompt_button)
+            try:
+                credentials = parse_pair_prompt(prompt)
+            except LifecycleError as exc:
+                if exc.code != "missing_pair_token":
+                    raise
+            else:
+                await _close_pair(dialog)
+                return credentials
+
+        # Terminal tabs wrap the same Pair URL and selector in different commands.
+        # Read the displayed command without running it or assuming a client name.
         command = dialog.locator("code:visible").filter(has_text=re.compile(r"--url\s"))
+        if not await command.count():
+            for tab in await dialog.get_by_role("tab").all():
+                if (
+                    await tab.is_disabled()
+                    or await tab.get_attribute("aria-selected") == "true"
+                ):
+                    continue
+                await tab.click()
+                if await command.count():
+                    break
         await command.wait_for(timeout=_TIMEOUT)
         copy = dialog.get_by_role("button", name="Copy token", exact=True)
         # Older versions render an unlabeled copy icon next to the masked token.

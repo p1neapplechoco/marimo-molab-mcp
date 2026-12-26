@@ -78,10 +78,13 @@ async def test_create_gpu_pair_and_resume(editor):
     }
 
 
-async def test_copy_prompt_from_other_agents(editor):
+@pytest.mark.parametrize("tab", ["Other Agents", "Any agent", None])
+async def test_copy_prompt_from_other_agents(editor, tab, monkeypatch):
     owner, page, pages = editor
-    pages[POD + "/"] = """<dialog open aria-label="Pair an agent">
-        <button role="tab">Other Agents</button><button aria-label="Copy prompt"
+    monkeypatch.setattr(lifecycle, "_TIMEOUT", 1500)
+    selector = f'<button role="tab">{tab}</button>' if tab else ""
+    pages[POD + "/"] = f"""<dialog open aria-label="Pair an agent">
+        {selector}<button aria-label="Copy prompt"
         onclick="navigator.clipboard.writeText(document.getElementById('prompt').value)">Copy</button>
         <textarea id="prompt"></textarea></dialog>"""
     await page.goto(NOTEBOOK)
@@ -89,6 +92,31 @@ async def test_copy_prompt_from_other_agents(editor):
     assert await lifecycle.issue_pair_token(owner, page) == lifecycle.parse_pair_prompt(
         PAIR
     )
+
+
+@pytest.mark.parametrize("client", ["Claude", "Claude Code", "OpenCode", "Terminal"])
+async def test_pair_fallback_uses_available_command_tab(editor, client, monkeypatch):
+    owner, page, pages = editor
+    monkeypatch.setattr(lifecycle, "_TIMEOUT", 1500)
+    pages[POD + "/"] = f"""<dialog open aria-label="Pair an agent">
+        <button role="tab" aria-selected="true">Other Agents</button>
+        <button role="tab" disabled>Unavailable</button>
+        <button role="tab" onclick="terminal.hidden=false; promptCopy.hidden=true">{client}</button>
+        <button id="promptCopy" aria-label="Copy prompt"
+            onclick="navigator.clipboard.writeText('URL: {POD}/base')">Copy</button>
+        <section id="terminal" hidden>
+          <div><code>uvx marimo pair prompt --url '{POD}/base/' --notebook 'nb-host' --with-token</code>
+            <button>Copy command</button></div>
+          <button aria-label="Copy token"
+            onclick="navigator.clipboard.writeText('example-fake-token')">Copy</button>
+        </section>
+    </dialog>"""
+    await page.goto(NOTEBOOK)
+    assert await lifecycle.issue_pair_token(owner, page) == {
+        "url": POD + "/base",
+        "notebook": "nb-host",
+        "token": "example-fake-token",
+    }
 
 
 async def test_signed_out_dashboard_halts_and_retries(editor):
