@@ -1,0 +1,19 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.p1neapplechoco/marimo-molab-mcp",
+  "title": "Molab Notebooks",
+  "description": "Transfer files, run Python and training jobs, and manage GPUs in marimo notebooks on Molab.",
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "marimo-molab-mcp",
+      "version": "0.2.0",
+      "runtimeHint": "uvx",
+      "transport": { "type": "stdio" },
+      "packageArguments": [
+        { "type": "positional", "value": "owner" }
+      ]
+    }
+  ]
+}
