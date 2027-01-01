@@ -1,6 +1,0 @@
-[mcp_servers.molab]
-command = "uv"
-args = ["run", "--frozen", "marimo-mcp", "owner"]
-env_vars = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR"]
-# Allow large checkpoint transfers to finish over slower connections.
-tool_timeout_sec = 1800
